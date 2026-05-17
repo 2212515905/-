@@ -1,10 +1,14 @@
-const MAX_FOLDS = 3;
+const MAX_FOLDS = 20;
 const FOLD_COLORS = ['#5a9fd4', '#ff6b35', '#96ceb4'];
 
-let foldHistory = [];
+import * as THREE from 'three';
+
+let appliedFolds = [];
+let roundFolds = [];
 let pendingFold = null;
 let isDragging = false;
 let dragFoldIndex = -1;
+let dragFoldApplied = false;
 let isDrawingFold = false;
 let drawStartPoint = null;
 
@@ -19,8 +23,66 @@ const PAPER_MARGIN = 40;
 const PAPER_WIDTH = 800 - PAPER_MARGIN * 2;
 const PAPER_HEIGHT = 450 - PAPER_MARGIN * 2;
 
+const webglCanvas = document.getElementById('webglCanvas');
 const canvas = document.getElementById('foldCanvas');
 const ctx = canvas.getContext('2d');
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 800 / 450, 0.1, 4000);
+camera.position.set(0, -PAPER_HEIGHT * 1.1, PAPER_HEIGHT * 1.15);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({
+  canvas: webglCanvas,
+  antialias: true,
+  alpha: true,
+  powerPreference: 'high-performance',
+});
+renderer.setSize(800, 450, false);
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+
+const CAMERA_VIEW_DIR = new THREE.Vector3(0, -1, 1).normalize();
+
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+scene.add(ambientLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.75);
+dirLight.position.set(-0.4, -0.6, 1);
+scene.add(dirLight);
+
+const paperTexture = createPaperTexture();
+paperTexture.colorSpace = THREE.SRGBColorSpace;
+
+const paperGeometry = new THREE.PlaneGeometry(PAPER_WIDTH, PAPER_HEIGHT, 60, 30);
+const paperMaterial = new THREE.MeshStandardMaterial({
+  map: paperTexture,
+  roughness: 0.95,
+  metalness: 0.0,
+  side: THREE.DoubleSide,
+});
+const paperMesh = new THREE.Mesh(paperGeometry, paperMaterial);
+paperMesh.position.set(0, 0, 0);
+scene.add(paperMesh);
+
+const paperBasePositions = new Float32Array(paperGeometry.attributes.position.array);
+let paperWorkingPositions = new Float32Array(paperBasePositions.length);
+let paperCommittedPositions = new Float32Array(paperBasePositions);
+
+function getAllFolds() {
+  return [...appliedFolds, ...roundFolds];
+}
+
+function syncRendererSize() {
+  const rect = webglCanvas.getBoundingClientRect();
+  const w = Math.max(1, Math.round(rect.width));
+  const h = Math.max(1, Math.round(rect.height));
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  fitCameraToPaper();
+}
+
+window.addEventListener('resize', syncRendererSize);
+syncRendererSize();
 
 function getCanvasCoords(e) {
   const rect = canvas.getBoundingClientRect();
@@ -36,29 +98,165 @@ function clamp(val, min, max) {
   return Math.max(min, Math.min(max, val));
 }
 
+function createPaperTexture() {
+  const texCanvas = document.createElement('canvas');
+  texCanvas.width = 512;
+  texCanvas.height = 512;
+  const tctx = texCanvas.getContext('2d');
+
+  tctx.fillStyle = '#fbfaf7';
+  tctx.fillRect(0, 0, texCanvas.width, texCanvas.height);
+
+  const grad = tctx.createLinearGradient(0, 0, 0, texCanvas.height);
+  grad.addColorStop(0, 'rgba(255,255,255,0.75)');
+  grad.addColorStop(1, 'rgba(240,235,225,0.55)');
+  tctx.fillStyle = grad;
+  tctx.fillRect(0, 0, texCanvas.width, texCanvas.height);
+
+  tctx.strokeStyle = 'rgba(120, 110, 95, 0.08)';
+  tctx.lineWidth = 1;
+  for (let x = 0; x <= texCanvas.width; x += 64) {
+    tctx.beginPath();
+    tctx.moveTo(x, 0);
+    tctx.lineTo(x, texCanvas.height);
+    tctx.stroke();
+  }
+  for (let y = 0; y <= texCanvas.height; y += 64) {
+    tctx.beginPath();
+    tctx.moveTo(0, y);
+    tctx.lineTo(texCanvas.width, y);
+    tctx.stroke();
+  }
+
+  const texture = new THREE.CanvasTexture(texCanvas);
+  texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function resetPaperToFlat() {
+  paperGeometry.attributes.position.array.set(paperBasePositions);
+  paperGeometry.attributes.position.needsUpdate = true;
+  paperGeometry.computeVertexNormals();
+  fitCameraToPaper();
+}
+
+function canvasToPaperXY(x, y) {
+  const px = x - (PAPER_MARGIN + PAPER_WIDTH / 2);
+  const py = (PAPER_MARGIN + PAPER_HEIGHT / 2) - y;
+  return { x: px, y: py };
+}
+
+function foldSideOfPoint(fold, canvasX, canvasY) {
+  const p1 = canvasToPaperXY(fold.x1, fold.y1);
+  const p2 = canvasToPaperXY(fold.x2, fold.y2);
+  const p = canvasToPaperXY(canvasX, canvasY);
+  const dir2 = new THREE.Vector2(p2.x - p1.x, p2.y - p1.y);
+  const cross = dir2.x * (p.y - p1.y) - dir2.y * (p.x - p1.x);
+  return cross >= 0 ? 1 : -1;
+}
+
+function computeFoldSigns(fold) {
+  const centerCanvasX = PAPER_MARGIN + PAPER_WIDTH / 2;
+  const centerCanvasY = PAPER_MARGIN + PAPER_HEIGHT / 2;
+
+  const centerSide = foldSideOfPoint(fold, centerCanvasX, centerCanvasY);
+  const sideSign = -centerSide;
+
+  const p1 = canvasToPaperXY(fold.x1, fold.y1);
+  const p2 = canvasToPaperXY(fold.x2, fold.y2);
+  const axis = new THREE.Vector3(p2.x - p1.x, p2.y - p1.y, 0);
+  if (axis.lengthSq() < 1e-6) {
+    return { sideSign, angleSign: 1 };
+  }
+  axis.normalize();
+
+  const mid = new THREE.Vector3((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, 0);
+  const normal = new THREE.Vector3(-axis.y, axis.x, 0).normalize();
+  const testPoint = mid.clone().addScaledVector(normal, sideSign * 20);
+  const origin = new THREE.Vector3(p1.x, p1.y, 0);
+
+  const delta = 0.35;
+  const t1 = testPoint.clone().sub(origin).applyAxisAngle(axis, delta).add(origin);
+  const angleSign = t1.z >= 0 ? 1 : -1;
+
+  return { sideSign, angleSign };
+}
+
+function fitCameraToPaper() {
+  paperGeometry.computeBoundingBox();
+  const box = paperGeometry.boundingBox;
+  if (!box) return;
+
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+
+  const vFovHalf = THREE.MathUtils.degToRad(camera.fov * 0.5);
+  const hFovHalf = Math.atan(Math.tan(vFovHalf) * camera.aspect);
+
+  const fitHeightDistance = (size.y * 0.5) / Math.tan(vFovHalf);
+  const fitWidthDistance = (size.x * 0.5) / Math.tan(hFovHalf);
+  const distance = Math.max(fitHeightDistance, fitWidthDistance) * 1.18;
+
+  camera.position.copy(center).addScaledVector(CAMERA_VIEW_DIR, distance);
+  camera.near = Math.max(0.1, distance / 100);
+  camera.far = Math.max(4000, distance * 10);
+  camera.lookAt(center);
+  camera.updateProjectionMatrix();
+}
+
+function applyFoldToPositions(basePositions, fold, angleRad, foldSideSign) {
+  const p1 = canvasToPaperXY(fold.x1, fold.y1);
+  const p2 = canvasToPaperXY(fold.x2, fold.y2);
+
+  const axis = new THREE.Vector3(p2.x - p1.x, p2.y - p1.y, 0);
+  if (axis.lengthSq() < 1e-6) {
+    paperWorkingPositions.set(basePositions);
+    return paperWorkingPositions;
+  }
+  axis.normalize();
+
+  const origin = new THREE.Vector3(p1.x, p1.y, 0);
+  const p0 = new THREE.Vector2(p1.x, p1.y);
+  const dir2 = new THREE.Vector2(p2.x - p1.x, p2.y - p1.y);
+
+  for (let i = 0; i < basePositions.length; i += 3) {
+    const x = basePositions[i + 0];
+    const y = basePositions[i + 1];
+    const z = basePositions[i + 2];
+
+    const cross = dir2.x * (y - p0.y) - dir2.y * (x - p0.x);
+    const side = cross >= 0 ? 1 : -1;
+
+    if (side === foldSideSign) {
+      const v = new THREE.Vector3(x, y, z);
+      v.sub(origin);
+      v.applyAxisAngle(axis, angleRad);
+      v.add(origin);
+      paperWorkingPositions[i + 0] = v.x;
+      paperWorkingPositions[i + 1] = v.y;
+      paperWorkingPositions[i + 2] = v.z;
+    } else {
+      paperWorkingPositions[i + 0] = x;
+      paperWorkingPositions[i + 1] = y;
+      paperWorkingPositions[i + 2] = z;
+    }
+  }
+
+  return paperWorkingPositions;
+}
+
+let rafId = null;
+function tick() {
+  renderer.render(scene, camera);
+  rafId = requestAnimationFrame(tick);
+}
+tick();
+
 function drawPaper(creases = []) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.fillStyle = '#fafafa';
-  ctx.fillRect(PAPER_MARGIN, PAPER_MARGIN, PAPER_WIDTH, PAPER_HEIGHT);
-
-  ctx.strokeStyle = 'rgba(139, 119, 100, 0.08)';
-  ctx.lineWidth = 1;
-  for (let i = PAPER_MARGIN; i <= canvas.width - PAPER_MARGIN; i += 40) {
-    ctx.beginPath();
-    ctx.moveTo(i, PAPER_MARGIN);
-    ctx.lineTo(i, canvas.height - PAPER_MARGIN);
-    ctx.stroke();
-  }
-  for (let j = PAPER_MARGIN; j <= canvas.height - PAPER_MARGIN; j += 40) {
-    ctx.beginPath();
-    ctx.moveTo(PAPER_MARGIN, j);
-    ctx.lineTo(canvas.width - PAPER_MARGIN, j);
-    ctx.stroke();
-  }
 
   ctx.strokeStyle = 'rgba(139, 119, 100, 0.15)';
   ctx.setLineDash([5, 5]);
@@ -88,7 +286,7 @@ function drawCrease(crease, index) {
 }
 
 function drawFoldLine(fold, index, isPending = false) {
-  const color = FOLD_COLORS[foldHistory.length % FOLD_COLORS.length];
+  const color = FOLD_COLORS[index % FOLD_COLORS.length];
 
   ctx.save();
 
@@ -151,33 +349,42 @@ function drawFoldLine(fold, index, isPending = false) {
 }
 
 function render() {
-  drawPaper(foldHistory);
+  const allFolds = getAllFolds();
+  drawPaper(allFolds);
 
   if (pendingFold) {
-    drawFoldLine(pendingFold, foldHistory.length, true);
+    drawFoldLine(pendingFold, allFolds.length, true);
   }
 
   updateUI();
 }
 
 function updateUI() {
+  const allFolds = getAllFolds();
   const applyBtn = document.getElementById('applyBtn');
   const clearBtn = document.getElementById('clearBtn');
   const launchBtn = document.getElementById('launchBtn');
   const presetBtns = document.querySelectorAll('.preset-btn');
 
-  applyBtn.disabled = foldHistory.length === 0 || STATE.isFlying || STATE.isAnimating;
-  launchBtn.disabled = foldHistory.length < 2 || STATE.isFlying || STATE.phase === '待设计';
-  clearBtn.disabled = foldHistory.length === 0 || STATE.isFlying;
+  applyBtn.disabled = roundFolds.length === 0 || STATE.isFlying || STATE.isAnimating;
+  launchBtn.disabled = allFolds.length < 2 || STATE.isFlying || STATE.isAnimating;
+  clearBtn.disabled = allFolds.length === 0 || STATE.isFlying || STATE.isAnimating;
   presetBtns.forEach(btn => btn.disabled = STATE.isFlying);
 
   const foldsList = document.getElementById('foldsList');
   foldsList.innerHTML = '';
 
-  if (foldHistory.length === 0) {
-    foldsList.innerHTML = '<p style="color: #968a7a; font-size: 13px; text-align: center; padding: 20px;">第 1 步：按住 Shift + 左键绘制折痕</p>';
+  if (allFolds.length === 0) {
+    foldsList.innerHTML = '<p style="color: #968a7a; font-size: 13px; text-align: center; padding: 20px;">按住 Shift + 左键绘制折痕；一轮可以画多条，点击“应用折痕”一起折</p>';
   } else {
-    foldHistory.forEach((fold, i) => {
+    if (appliedFolds.length > 0) {
+      const appliedTitle = document.createElement('p');
+      appliedTitle.style.cssText = 'color: #766959; font-size: 12px; text-align: center; padding: 8px 0; margin: 0;';
+      appliedTitle.textContent = `已应用折痕：${appliedFolds.length}`;
+      foldsList.appendChild(appliedTitle);
+    }
+
+    allFolds.forEach((fold, i) => {
       const foldItem = document.createElement('div');
       foldItem.className = 'fold-item';
       foldItem.innerHTML = `
@@ -201,7 +408,7 @@ function updateUI() {
 
     const nextStep = document.createElement('p');
     nextStep.style.cssText = 'color: #5a9fd4; font-size: 13px; text-align: center; padding: 10px; margin-top: 10px;';
-    nextStep.textContent = `第 ${foldHistory.length + 1} 步：继续绘制折痕`;
+    nextStep.textContent = `本轮待应用：${roundFolds.length} 条；总折痕：${allFolds.length}`;
     foldsList.appendChild(nextStep);
   }
 
@@ -209,7 +416,7 @@ function updateUI() {
   if (STATE.isAnimating) {
     phaseLabel.textContent = '折叠中...';
   } else {
-    phaseLabel.textContent = `步骤：${foldHistory.length} / ${MAX_FOLDS}`;
+    phaseLabel.textContent = `折痕：${getAllFolds().length} / ${MAX_FOLDS}`;
   }
 }
 
@@ -219,7 +426,7 @@ canvas.addEventListener('mousedown', (e) => {
   const { x, y } = getCanvasCoords(e);
 
   if (e.shiftKey && !isDrawingFold) {
-    if (foldHistory.length >= MAX_FOLDS) {
+    if (getAllFolds().length >= MAX_FOLDS) {
       playSound('error');
       return;
     }
@@ -233,13 +440,15 @@ canvas.addEventListener('mousedown', (e) => {
       y2: y,
     };
   } else if (!e.shiftKey) {
-    for (let i = 0; i < foldHistory.length; i++) {
-      const fold = foldHistory[i];
+    const allFolds = getAllFolds();
+    for (let i = 0; i < allFolds.length; i++) {
+      const fold = allFolds[i];
       const distToLine = pointToLineDistance(x, y, fold.x1, fold.y1, fold.x2, fold.y2);
 
       if (distToLine < 15) {
         isDragging = true;
         dragFoldIndex = i;
+        dragFoldApplied = i < appliedFolds.length;
         render();
         break;
       }
@@ -255,7 +464,8 @@ canvas.addEventListener('mousemove', (e) => {
     pendingFold.y2 = y;
     render();
   } else if (isDragging && dragFoldIndex >= 0) {
-    const fold = foldHistory[dragFoldIndex];
+    const { arr, idx } = getFoldRefByGlobalIndex(dragFoldIndex);
+    const fold = arr[idx];
     const dx = x - (fold.x1 + fold.x2) / 2;
     const dy = y - (fold.y1 + fold.y2) / 2;
 
@@ -279,8 +489,12 @@ canvas.addEventListener('mouseup', () => {
     );
 
     if (distance > 30) {
-      foldHistory.push({ ...pendingFold });
-      STATE.phase = '待折叠';
+      const fold = { ...pendingFold };
+      const signs = computeFoldSigns(fold);
+      fold.sideSign = signs.sideSign;
+      fold.angleSign = signs.angleSign;
+      roundFolds.push(fold);
+      STATE.phase = '待应用';
       playSound('add');
     }
 
@@ -289,8 +503,20 @@ canvas.addEventListener('mouseup', () => {
     drawStartPoint = null;
   }
 
+  if (isDragging && dragFoldApplied) {
+    {
+      const { arr, idx } = getFoldRefByGlobalIndex(dragFoldIndex);
+      const fold = arr[idx];
+      const signs = computeFoldSigns(fold);
+      fold.sideSign = signs.sideSign;
+      fold.angleSign = signs.angleSign;
+    }
+    rebuildCommittedGeometryFromApplied();
+  }
+
   isDragging = false;
   dragFoldIndex = -1;
+  dragFoldApplied = false;
   render();
 });
 
@@ -302,6 +528,7 @@ canvas.addEventListener('mouseleave', () => {
   }
   isDragging = false;
   dragFoldIndex = -1;
+  dragFoldApplied = false;
   render();
 });
 
@@ -343,9 +570,48 @@ function pointToLineDistance(px, py, x1, y1, x2, y2) {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
+function getFoldRefByGlobalIndex(index) {
+  if (index < appliedFolds.length) {
+    return { arr: appliedFolds, idx: index, applied: true };
+  }
+  return { arr: roundFolds, idx: index - appliedFolds.length, applied: false };
+}
+
+function commitPositions(positions) {
+  paperCommittedPositions = new Float32Array(positions);
+  paperGeometry.attributes.position.array.set(paperCommittedPositions);
+  paperGeometry.attributes.position.needsUpdate = true;
+  paperGeometry.computeVertexNormals();
+  fitCameraToPaper();
+}
+
+function rebuildCommittedGeometryFromApplied() {
+  if (STATE.phase === '纸飞机已成型' && !STATE.isFlying && !STATE.isAnimating) {
+    let base = new Float32Array(paperBasePositions);
+
+    for (const fold of appliedFolds) {
+      const signs = fold.sideSign && fold.angleSign ? fold : computeFoldSigns(fold);
+      const positions = applyFoldToPositions(base, fold, signs.angleSign * Math.PI, signs.sideSign);
+      base = new Float32Array(positions);
+    }
+
+    commitPositions(base);
+    return;
+  }
+
+  resetPaperToFlat();
+  paperCommittedPositions = new Float32Array(paperBasePositions);
+}
+
 function deleteFold(index) {
-  foldHistory.splice(index, 1);
-  if (foldHistory.length === 0) {
+  const { arr, idx, applied } = getFoldRefByGlobalIndex(index);
+  arr.splice(idx, 1);
+
+  if (applied) {
+    rebuildCommittedGeometryFromApplied();
+  }
+
+  if (getAllFolds().length === 0) {
     STATE.phase = '待设计';
   }
   playSound('delete');
@@ -353,48 +619,125 @@ function deleteFold(index) {
 }
 
 function clearFolds() {
-  foldHistory = [];
+  appliedFolds = [];
+  roundFolds = [];
   pendingFold = null;
   STATE.phase = '待设计';
   playSound('reset');
+  resetPaperToFlat();
+  paperCommittedPositions = new Float32Array(paperBasePositions);
   render();
 }
 
-function animateFold(foldIndex, onComplete) {
+function animateCreasePreviewSequence(folds, onComplete) {
+  if (folds.length === 0) return;
+
+  STATE.isAnimating = true;
+  STATE.phase = '压折中';
+  updateUI();
+
+  let step = 0;
+
+  const runStep = () => {
+    if (step >= folds.length) {
+      STATE.isAnimating = false;
+      resetPaperToFlat();
+      paperCommittedPositions = new Float32Array(paperBasePositions);
+      playSound('apply');
+      if (onComplete) onComplete();
+      render();
+      return;
+    }
+
+    const fold = folds[step];
+    const signs = fold.sideSign && fold.angleSign ? fold : computeFoldSigns(fold);
+    const base = new Float32Array(paperBasePositions);
+    const startTime = performance.now();
+    const duration = 900;
+
+    playSound('fold');
+
+    const animate = (now) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const angle = signs.angleSign * Math.sin(eased * Math.PI) * Math.PI;
+
+      const positions = applyFoldToPositions(base, fold, angle, signs.sideSign);
+      paperGeometry.attributes.position.array.set(positions);
+      paperGeometry.attributes.position.needsUpdate = true;
+      paperGeometry.computeVertexNormals();
+
+      drawPaper(getAllFolds());
+
+      if (t < 1) {
+        requestAnimationFrame(animate);
+        return;
+      }
+
+      resetPaperToFlat();
+      step += 1;
+      runStep();
+    };
+
+    requestAnimationFrame(animate);
+  };
+
+  runStep();
+}
+
+function animateFoldSequence(folds, onComplete) {
+  if (folds.length === 0) return;
+
   STATE.isAnimating = true;
   STATE.phase = '折叠中';
   updateUI();
 
-  const fold = foldHistory[foldIndex];
-  const foldAngle = Math.atan2(fold.y2 - fold.y1, fold.x2 - fold.x1);
-  let progress = 0;
-  const animationDuration = 800;
-  const startTime = performance.now();
-
   playSound('fold');
 
-  function animate(currentTime) {
-    const elapsed = currentTime - startTime;
-    progress = Math.min(1, elapsed / animationDuration);
+  let step = 0;
 
-    const eased = 1 - Math.pow(1 - progress, 3);
-
-    drawPaper(foldHistory);
-    drawFoldAnimation(fold, foldAngle, eased);
-
-    if (progress < 1) {
-      requestAnimationFrame(animate);
-    } else {
+  const runStep = () => {
+    if (step >= folds.length) {
       STATE.isAnimating = false;
       playSound('apply');
-      
-      if (onComplete) {
-        onComplete();
-      }
+      if (onComplete) onComplete();
+      render();
+      return;
     }
-  }
 
-  requestAnimationFrame(animate);
+    const fold = folds[step];
+    const signs = fold.sideSign && fold.angleSign ? fold : computeFoldSigns(fold);
+    const base = new Float32Array(paperCommittedPositions);
+    const startTime = performance.now();
+    const animationDuration = 850;
+
+    const animate = (now) => {
+      const t = Math.min(1, (now - startTime) / animationDuration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const angle = signs.angleSign * eased * Math.PI;
+
+      const positions = applyFoldToPositions(base, fold, angle, signs.sideSign);
+      paperGeometry.attributes.position.array.set(positions);
+      paperGeometry.attributes.position.needsUpdate = true;
+      paperGeometry.computeVertexNormals();
+
+      drawPaper(getAllFolds());
+
+      if (t < 1) {
+        requestAnimationFrame(animate);
+        return;
+      }
+
+      commitPositions(positions);
+      step += 1;
+      playSound('fold');
+      runStep();
+    };
+
+    requestAnimationFrame(animate);
+  };
+
+  runStep();
 }
 
 function drawFoldAnimation(fold, foldAngle, progress) {
@@ -420,7 +763,7 @@ function drawFoldAnimation(fold, foldAngle, progress) {
 
   ctx.restore();
 
-  ctx.strokeStyle = FOLD_COLORS[foldHistory.length % FOLD_COLORS.length];
+  ctx.strokeStyle = FOLD_COLORS[getAllFolds().length % FOLD_COLORS.length];
   ctx.lineWidth = 2;
   ctx.lineCap = 'round';
   ctx.globalAlpha = Math.min(1, progress * 4);
@@ -434,26 +777,27 @@ function drawFoldAnimation(fold, foldAngle, progress) {
 }
 
 function applyFolds() {
-  if (foldHistory.length === 0) return;
+  if (roundFolds.length === 0 || STATE.isAnimating || STATE.isFlying) return;
 
-  if (foldHistory.length === MAX_FOLDS) {
-    STATE.phase = '完成';
-    STATE.currentFoldStep = MAX_FOLDS;
-    updateUI();
-    playSound('apply');
-    return;
-  }
+  const foldsToApply = [...roundFolds];
+  STATE.phase = '压折中';
+  updateUI();
 
-  animateFold(foldHistory.length - 1, () => {
-    STATE.currentFoldStep = foldHistory.length;
-    STATE.phase = `步骤 ${foldHistory.length} 完成`;
+  animateCreasePreviewSequence(foldsToApply, () => {
+    appliedFolds.push(...foldsToApply);
+    roundFolds = [];
+    STATE.currentFoldStep = appliedFolds.length;
+    STATE.phase = '已压折';
     updateUI();
   });
 }
 
 function setPreset(type) {
-  foldHistory = [];
+  appliedFolds = [];
+  roundFolds = [];
   pendingFold = null;
+  resetPaperToFlat();
+  paperCommittedPositions = new Float32Array(paperBasePositions);
 
   const presets = {
     '远程型': [
@@ -470,9 +814,15 @@ function setPreset(type) {
   const preset = presets[type];
   if (!preset) return;
 
-  foldHistory = preset.map(f => ({ ...f }));
-  STATE.phase = '待折叠';
-  STATE.currentFoldStep = 1;
+  roundFolds = preset.map(f => {
+    const fold = { ...f };
+    const signs = computeFoldSigns(fold);
+    fold.sideSign = signs.sideSign;
+    fold.angleSign = signs.angleSign;
+    return fold;
+  });
+  STATE.phase = '待应用';
+  STATE.currentFoldStep = 0;
 
   document.querySelectorAll('.preset-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.preset === type);
@@ -483,31 +833,25 @@ function setPreset(type) {
 }
 
 function launch() {
-  if (STATE.isFlying || foldHistory.length < 2) return;
+  const allFolds = getAllFolds();
+  if (STATE.isFlying || STATE.isAnimating || allFolds.length < 2) return;
 
   STATE.isFlying = true;
-  STATE.phase = '飞行中';
-  render();
-
+  STATE.phase = '纸飞机成型中';
+  updateUI();
   playSound('takeoff');
 
-  setTimeout(() => {
-    STATE.phase = '滑翔';
-    render();
-    playSound('glide');
-  }, 800);
+  resetPaperToFlat();
+  paperCommittedPositions = new Float32Array(paperBasePositions);
 
-  setTimeout(() => {
-    STATE.phase = '落地';
-    render();
-    playSound('landing');
-  }, 1800);
-
-  setTimeout(() => {
+  animateFoldSequence(allFolds, () => {
+    appliedFolds = [...allFolds];
+    roundFolds = [];
     STATE.isFlying = false;
-    STATE.phase = '完成';
-    render();
-  }, 2500);
+    STATE.phase = '纸飞机已成型';
+    updateUI();
+    playSound('landing');
+  });
 }
 
 const sounds = {};
@@ -646,8 +990,10 @@ document.querySelectorAll('.preset-btn').forEach(btn => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
-    if (foldHistory.length > 0) {
+    if (roundFolds.length > 0) {
       applyFolds();
+    } else if (getAllFolds().length >= 2) {
+      launch();
     }
   }
 

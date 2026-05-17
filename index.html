@@ -290,14 +290,92 @@
       background: white;
       border-radius: 8px;
       overflow: hidden;
+      width: 100%;
+      max-width: 920px;
+      margin: 0 auto;
+      aspect-ratio: 800 / 450;
+    }
+
+    .canvas-overlay {
+      position: absolute;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      z-index: 2;
+    }
+
+    .canvas-overlay .action-btn {
+      width: auto;
+      min-width: 128px;
+      padding: 12px 14px;
+      font-size: 14px;
+      box-shadow: none;
+    }
+
+    .canvas-overlay .launch-btn {
+      padding: 12px 18px;
+      font-size: 14px;
+    }
+
+    .minimal-mode header,
+    .minimal-mode .control-panel,
+    .minimal-mode .result-panel,
+    .minimal-mode .workbench-panel > h2,
+    .minimal-mode .workbench-hint,
+    .minimal-mode .canvas-instructions {
+      display: none;
+    }
+
+    .minimal-mode .workspace {
+      grid-template-columns: 1fr;
+      padding: 0;
+      gap: 0;
+    }
+
+    .minimal-mode .workbench-panel {
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      padding: 0;
+    }
+
+    .minimal-mode .canvas-container {
+      width: 100vw;
+      height: 100vh;
+      max-width: none;
+      margin: 0;
+      border-radius: 0;
+      aspect-ratio: auto;
+      background: transparent;
+    }
+
+    #webglCanvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      background-color: transparent;
     }
 
     #foldCanvas {
+      position: absolute;
+      top: 0;
+      left: 0;
       display: block;
-      width: 800px;
-      height: 450px;
+      width: 100%;
+      height: 100%;
       cursor: crosshair;
-      background-color: white;
+      background-color: transparent;
     }
 
     .canvas-instructions {
@@ -472,7 +550,7 @@
   </style>
 </head>
 <body>
-  <div class="app-container">
+  <div class="app-container minimal-mode">
     <header>
       <div class="logo">
         <h1>纸飞机工程师</h1>
@@ -500,11 +578,7 @@
         </div>
 
         <h2>操作</h2>
-        <div class="controls">
-          <button class="action-btn apply-btn" id="applyBtn" disabled>应用折痕</button>
-          <button class="action-btn clear-btn" id="clearBtn" disabled>清除折痕</button>
-          <button class="action-btn launch-btn" id="launchBtn" disabled>试飞一次</button>
-        </div>
+        <div class="controls"></div>
 
         <div class="keyboard-hints">
           <h3>快捷键</h3>
@@ -526,7 +600,13 @@
           <strong>拖动折痕：</strong>直接拖动已绘制的折痕线进行调整
         </div>
         <div class="canvas-container">
+          <canvas id="webglCanvas" width="800" height="450"></canvas>
           <canvas id="foldCanvas" width="800" height="450"></canvas>
+          <div class="canvas-overlay">
+            <button class="action-btn apply-btn" id="applyBtn" disabled>应用折痕</button>
+            <button class="action-btn clear-btn" id="clearBtn" disabled>清除折痕</button>
+            <button class="action-btn launch-btn" id="launchBtn" disabled>试飞一次</button>
+          </div>
           <div class="canvas-instructions">
             <div class="instruction">
               <kbd>Shift</kbd>+<kbd>左键</kbd>
@@ -580,6 +660,6 @@
     </div>
   </div>
 
-  <script src="./src/fold-shift.js"></script>
+  <script type="module" src="./src/fold-shift.js"></script>
 </body>
 </html>
