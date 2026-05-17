@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>纸飞机工程师 - 折痕绘制版</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: linear-gradient(135deg, #faf8f2 0%, #f0ebe1 100%);
+      min-height: 100vh;
+      color: #312a21;
+    }
+
+    .app-container {
+      max-width: 1600px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 2px solid rgba(139, 119, 100, 0.2);
+    }
+
+    .logo {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .logo h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 600;
+    }
+
+    .logo span {
+      font-size: 12px;
+      color: #6d6255;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .header-meta {
+      display: flex;
+      gap: 12px;
+    }
+
+    .meta-badge {
+      padding: 8px 16px;
+      background: rgba(255, 255, 255, 0.8);
+      border: 1px solid #d9d0c2;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 500;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: 280px 1fr 320px;
+      gap: 24px;
+    }
+
+    .panel {
+      background: rgba(255, 255, 255, 0.85);
+      border: 1px solid rgba(139, 119, 100, 0.15);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 8px 32px rgba(68, 53, 31, 0.08);
+    }
+
+    .panel h2 {
+      margin: 0 0 16px;
+      font-size: 16px;
+      font-weight: 600;
+      color: #4a3f2f;
+    }
+
+    .presets {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .preset-btn {
+      padding: 12px 16px;
+      background: #fffdf8;
+      border: 1px solid #d9d0c2;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+      transition: all 0.2s ease;
+      text-align: left;
+    }
+
+    .preset-btn:hover {
+      background: rgba(107, 79, 42, 0.08);
+      transform: translateY(-1px);
+    }
+
+    .preset-btn.active {
+      background: #6b4f2a;
+      color: white;
+      border-color: #6b4f2a;
+    }
+
+    .preset-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .folds-section {
+      margin-bottom: 20px;
+    }
+
+    .folds-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .folds-header h3 {
+      margin: 0;
+      font-size: 14px;
+      color: #5b5146;
+    }
+
+    .folds-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .fold-item {
+      padding: 10px 12px;
+      background: #fffdf8;
+      border: 1px solid #d9d0c2;
+      border-radius: 8px;
+      transition: all 0.2s ease;
+    }
+
+    .fold-item.active {
+      border-color: #5a9fd4;
+      background: rgba(90, 159, 212, 0.08);
+    }
+
+    .fold-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .fold-number {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: bold;
+      color: white;
+    }
+
+    .fold-label {
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .fold-controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .fold-value {
+      font-size: 11px;
+      color: #766959;
+    }
+
+    .delete-fold {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 68, 68, 0.1);
+      color: #ff4444;
+      font-size: 14px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s ease;
+    }
+
+    .delete-fold:hover {
+      background: #ff4444;
+      color: white;
+    }
+
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .action-btn {
+      padding: 14px 20px;
+      border-radius: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      border: none;
+    }
+
+    .action-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .apply-btn {
+      background: linear-gradient(135deg, #5a9fd4 0%, #3a7fc4 100%);
+      color: white;
+    }
+
+    .apply-btn:not(:disabled):hover {
+      background: linear-gradient(135deg, #4a8fc4 0%, #2a6fb4 100%);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(90, 159, 212, 0.3);
+    }
+
+    .clear-btn {
+      background: #fffdf8;
+      border: 1px solid #d9d0c2;
+      color: #766959;
+      font-weight: 500;
+    }
+
+    .clear-btn:not(:disabled):hover {
+      background: #f5efe5;
+      color: #5a4f45;
+    }
+
+    .launch-btn {
+      background: linear-gradient(135deg, #ff6b35 0%, #ff8c5a 100%);
+      color: white;
+      font-size: 16px;
+      padding: 16px 24px;
+    }
+
+    .launch-btn:not(:disabled):hover {
+      background: linear-gradient(135deg, #ff5535 0%, #ff7c4a 100%);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(255, 107, 53, 0.3);
+    }
+
+    .workbench-panel {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .workbench-hint {
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      background: rgba(90, 159, 212, 0.1);
+      border-left: 3px solid #5a9fd4;
+      border-radius: 4px;
+      font-size: 13px;
+      color: #5a7a94;
+      line-height: 1.6;
+    }
+
+    .canvas-container {
+      position: relative;
+      background: white;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    #foldCanvas {
+      display: block;
+      width: 800px;
+      height: 450px;
+      cursor: crosshair;
+      background-color: white;
+    }
+
+    .canvas-instructions {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      font-size: 12px;
+      color: rgba(100, 120, 140, 0.8);
+    }
+
+    .instruction {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .instruction kbd {
+      background: rgba(255, 255, 255, 0.9);
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-family: monospace;
+      font-size: 11px;
+      border: 1px solid rgba(100, 120, 140, 0.3);
+    }
+
+    .result-panel {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .result-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      cursor: pointer;
+    }
+
+    .result-header h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .result-header .toggle-icon {
+      font-size: 18px;
+      transition: transform 0.3s ease;
+    }
+
+    .result-panel.expanded .toggle-icon {
+      transform: rotate(180deg);
+    }
+
+    .score-card {
+      background: linear-gradient(135deg, #1f1a14 0%, #2a2218 100%);
+      border-radius: 10px;
+      padding: 20px;
+      text-align: center;
+      margin-bottom: 16px;
+    }
+
+    .score-card span {
+      display: block;
+      color: rgba(255, 255, 255, 0.7);
+      font-size: 13px;
+      margin-bottom: 8px;
+    }
+
+    .score-card strong {
+      font-size: 42px;
+      color: white;
+      font-weight: 700;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .metric {
+      background: #fffaf1;
+      border: 1px solid #eadfce;
+      border-radius: 8px;
+      padding: 12px;
+    }
+
+    .metric span {
+      display: block;
+      font-size: 12px;
+      color: #766959;
+      margin-bottom: 4px;
+    }
+
+    .metric strong {
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .diagnosis {
+      padding: 12px 16px;
+      background: rgba(255, 107, 53, 0.1);
+      border-left: 3px solid #ff6b35;
+      border-radius: 4px;
+      font-size: 14px;
+      font-weight: 500;
+      color: #c44d1a;
+      margin-bottom: 16px;
+    }
+
+    .details {
+      max-height: 0;
+      overflow: hidden;
+      transition: max-height 0.3s ease;
+    }
+
+    .result-panel.expanded .details {
+      max-height: 500px;
+    }
+
+    .detail-section {
+      margin-bottom: 16px;
+    }
+
+    .detail-section h3 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      color: #5b5146;
+      font-weight: 600;
+    }
+
+    .detail-section p {
+      margin: 0;
+      font-size: 13px;
+      color: #766959;
+      line-height: 1.6;
+    }
+
+    .keyboard-hints {
+      margin-top: auto;
+      padding-top: 16px;
+      border-top: 1px solid rgba(139, 119, 100, 0.15);
+    }
+
+    .keyboard-hints h3 {
+      margin: 0 0 8px;
+      font-size: 12px;
+      color: #766959;
+      font-weight: 600;
+    }
+
+    .hint {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #968a7a;
+      margin-bottom: 4px;
+    }
+
+    .hint kbd {
+      background: #f5efe5;
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-family: monospace;
+      font-size: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-container">
+    <header>
+      <div class="logo">
+        <h1>纸飞机工程师</h1>
+        <span>折痕绘制版</span>
+      </div>
+      <div class="header-meta">
+        <span class="meta-badge" id="phaseLabel">阶段：待设计</span>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="panel control-panel">
+        <h2>机型模板</h2>
+        <div class="presets">
+          <button class="preset-btn" data-preset="远程型">远程型</button>
+          <button class="preset-btn" data-preset="稳定型">稳定型</button>
+          <button class="preset-btn" data-preset="机动型">机动型</button>
+        </div>
+
+        <div class="folds-section">
+          <div class="folds-header">
+            <h3>折痕列表</h3>
+          </div>
+          <div class="folds-list" id="foldsList"></div>
+        </div>
+
+        <h2>操作</h2>
+        <div class="controls">
+          <button class="action-btn apply-btn" id="applyBtn" disabled>应用折痕</button>
+          <button class="action-btn clear-btn" id="clearBtn" disabled>清除折痕</button>
+          <button class="action-btn launch-btn" id="launchBtn" disabled>试飞一次</button>
+        </div>
+
+        <div class="keyboard-hints">
+          <h3>快捷键</h3>
+          <div class="hint">
+            <span>应用折痕</span>
+            <kbd>Enter</kbd>
+          </div>
+          <div class="hint">
+            <span>清除折痕</span>
+            <kbd>Esc</kbd>
+          </div>
+        </div>
+      </aside>
+
+      <section class="panel workbench-panel">
+        <h2>A4 工作台</h2>
+        <div class="workbench-hint">
+          <strong>操作方式：</strong>按住 <kbd>Shift</kbd> 键 + 鼠标左键在工作台上绘制折痕<br>
+          <strong>拖动折痕：</strong>直接拖动已绘制的折痕线进行调整
+        </div>
+        <div class="canvas-container">
+          <canvas id="foldCanvas" width="800" height="450"></canvas>
+          <div class="canvas-instructions">
+            <div class="instruction">
+              <kbd>Shift</kbd>+<kbd>左键</kbd>
+              <span>绘制折痕</span>
+            </div>
+            <div class="instruction">
+              <kbd>直接拖动</kbd>
+              <span>调整折痕</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel result-panel" id="resultPanel">
+        <div class="result-header">
+          <h2>飞行结果</h2>
+          <span class="toggle-icon">▼</span>
+        </div>
+
+        <div class="score-card">
+          <span>综合评分</span>
+          <strong id="scoreValue">0</strong>
+        </div>
+
+        <div class="metrics">
+          <div class="metric">
+            <span>距离</span>
+            <strong id="distanceValue">0 m</strong>
+          </div>
+          <div class="metric">
+            <span>滞空</span>
+            <strong id="airtimeValue">0 s</strong>
+          </div>
+          <div class="metric">
+            <span>稳定度</span>
+            <strong id="stabilityValue">0</strong>
+          </div>
+        </div>
+
+        <div class="diagnosis" id="diagnosis">
+          良好：配置均衡
+        </div>
+
+        <div class="details">
+          <div class="detail-section">
+            <h3>诊断说明</h3>
+            <p>按住 Shift 键绘制折痕开始设计。</p>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="./src/fold-shift.js"></script>
+</body>
+</html>

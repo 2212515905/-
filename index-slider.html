@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>纸飞机工程师</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">赛题 Demo / 升级版</p>
+          <h1>纸飞机工程师</h1>
+        </div>
+        <div class="topbar-meta">
+          <span id="presetLabel">当前机型：远程型</span>
+          <span id="trialLabel">第 1 次试飞</span>
+          <span id="phaseLabel">阶段：待发射</span>
+          <span id="missionLabel">任务：飞最远</span>
+        </div>
+      </header>
+
+      <section class="workspace design-workspace" id="designView">
+        <aside class="panel control-panel">
+          <h2>设计参数</h2>
+          <div class="preset-row" id="presetRow"></div>
+
+          <div class="mission-selector">
+            <h3>选择任务</h3>
+            <div class="mission-buttons">
+              <button class="mission-btn active" data-mission="DISTANCE">
+                <span class="mission-icon">📏</span>
+                <span class="mission-name">飞最远</span>
+                <span class="mission-hint">重距离</span>
+              </button>
+              <button class="mission-btn" data-mission="AIRTIME">
+                <span class="mission-icon">⏱️</span>
+                <span class="mission-name">滞空最长</span>
+                <span class="mission-hint">重稳定</span>
+              </button>
+              <button class="mission-btn" data-mission="PRECISION">
+                <span class="mission-icon">🎯</span>
+                <span class="mission-name">精准落点</span>
+                <span class="mission-hint">重平衡</span>
+              </button>
+            </div>
+          </div>
+
+          <label class="slider">
+            <div class="slider-head">
+              <span>翼面面积</span>
+              <strong><span id="wingAreaValue">78</span>cm²</strong>
+            </div>
+            <input id="wingArea" type="range" min="48" max="90" value="78" />
+            <p class="param-description">升力与阻力的权衡 · 大翼面滑翔强，小翼面速度快</p>
+          </label>
+
+          <label class="slider">
+            <div class="slider-head">
+              <span>重心位置</span>
+              <strong><span id="centerOfMassValue">42</span>%</strong>
+            </div>
+            <input id="centerOfMass" type="range" min="20" max="60" value="42" />
+            <p class="param-description">俯仰稳定性的核心 · 偏前稳定，偏后灵活</p>
+          </label>
+
+          <label class="slider">
+            <div class="slider-head">
+              <span>翼尖角度</span>
+              <strong><span id="wingTipAngleValue">18</span>°</strong>
+            </div>
+            <input id="wingTipAngle" type="range" min="10" max="40" value="18" />
+            <p class="param-description">横向控制的来源 · 大角度可控强，小角度阻力小</p>
+          </label>
+
+          <label class="slider">
+            <div class="slider-head">
+              <span>折叠角度</span>
+              <strong><span id="foldAngleValue">24</span>°</strong>
+            </div>
+            <input id="foldAngle" type="range" min="12" max="36" value="24" />
+            <p class="param-description">初始迎角的决定因素 · 大角度易起飞，小角度低阻力</p>
+          </label>
+
+          <div class="wind-section">
+            <h3>环境参数</h3>
+            <label class="slider">
+              <div class="slider-head">
+                <span>风速</span>
+                <strong><span id="windSpeedValue">0</span>m/s</strong>
+              </div>
+              <input id="windSpeed" type="range" min="-15" max="15" value="0" />
+            </label>
+            
+            <div class="wind-direction">
+              <span>风向：</span>
+              <div class="direction-buttons">
+                <button class="direction-btn" data-direction="0">逆风</button>
+                <button class="direction-btn active" data-direction="1">侧风</button>
+                <button class="direction-btn" data-direction="2">顺风</button>
+              </div>
+            </div>
+          </div>
+
+          <button class="launch-button" id="confirmPlaneButton">确定飞机</button>
+          <button class="secondary-button" id="resetButton">重置为默认</button>
+        </aside>
+
+        <section class="panel preview-panel design-preview-panel">
+          <h2>纸飞机设计预览</h2>
+          <div class="folding-board">
+            <div class="plane design-plane" id="designPlane">
+              <div class="wing wing-left"></div>
+              <div class="wing wing-right"></div>
+              <div class="body"></div>
+              <div class="nose"></div>
+            </div>
+          </div>
+
+          <div class="microcopy">
+            <p>调整参数会改变纸飞机外形和仿真输入，确认后进入飞行页面。</p>
+            <p>飞行距离、滞空时间和轨迹会由项目内的仿真计算模型生成。</p>
+          </div>
+        </section>
+      </section>
+
+      <section class="workspace flight-workspace is-hidden" id="flightView">
+        <section class="panel preview-panel flight-stage-panel">
+          <div class="stage-header">
+            <div>
+              <h2>飞行仿真</h2>
+              <p>轨迹由当前飞机参数、任务模式和风场参数实时计算。</p>
+            </div>
+            <div class="flight-actions">
+              <button class="secondary-button" id="backToDesignButton">返回修改飞机</button>
+              <button class="launch-button" id="launchButton">再次试飞</button>
+            </div>
+          </div>
+
+          <div class="runway">
+            <canvas id="flightCanvas" width="980" height="360"></canvas>
+            <div class="plane" id="plane">
+              <div class="wing wing-left"></div>
+              <div class="wing wing-right"></div>
+              <div class="body"></div>
+              <div class="nose"></div>
+            </div>
+          </div>
+
+          <div class="microcopy">
+            <p>动画会按仿真采样点推进，飞行阶段依次经过起飞、爬升、滑翔、回落和落地。</p>
+            <p>点击历史试飞记录可以把旧轨迹叠加到当前轨迹上进行对比。</p>
+          </div>
+        </section>
+
+        <aside class="panel result-panel">
+          <h2>飞行复盘</h2>
+          <div class="result-card score">
+            <span>综合评分</span>
+            <strong id="scoreValue">0</strong>
+          </div>
+          <div class="result-grid">
+            <div>
+              <span>距离</span>
+              <strong id="distanceValue">0 m</strong>
+            </div>
+            <div>
+              <span>滞空</span>
+              <strong id="airtimeValue">0 s</strong>
+            </div>
+            <div>
+              <span>稳定度</span>
+              <strong id="stabilityValue">0</strong>
+            </div>
+            <div>
+              <span>抗扰性</span>
+              <strong id="windResistanceValue">0</strong>
+            </div>
+          </div>
+
+          <div class="type-label">
+            <span>类型：</span>
+            <strong id="labelValue">均衡工程型</strong>
+          </div>
+
+          <div class="diagnostics-section">
+            <h3>诊断报告</h3>
+            <div id="diagnostics" class="diagnostics-container"></div>
+          </div>
+
+          <div class="compare-section" id="compareSection" style="display: none;">
+            <h3>对比模式</h3>
+            <div class="compare-info">
+              <p>已选择对比试飞 #<span id="compareTrialIndex"></span></p>
+              <button class="secondary-button" id="clearCompareBtn">清除对比</button>
+            </div>
+          </div>
+
+          <div class="history-block">
+            <h3>历史试飞</h3>
+            <div id="historyList" class="history-list"></div>
+          </div>
+        </aside>
+      </section>
+    </main>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
